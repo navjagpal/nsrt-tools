@@ -1,0 +1,35 @@
+name: python
+# The Python package and its tests. The web app has its own workflow (web.yml).
+on:
+  push:
+    paths:
+      - "nsrt_tools/**"
+      - "tests/**"
+      - "!tests/web/**"
+      - "pyproject.toml"
+      - ".github/workflows/python.yml"
+  pull_request:
+    paths:
+      - "nsrt_tools/**"
+      - "tests/**"
+      - "!tests/web/**"
+      - "pyproject.toml"
+      - ".github/workflows/python.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python: ["3.10", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m unittest discover -s tests -t . -v

@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title data-i18n="title">NSRT meter</title>
+<style>
+/* Layout: one instrument panel, readout on top, strip chart below, settings in a drawer. */
+:root {
+  --bg: #eef1f0; --panel: #ffffff; --fg: #17201e; --muted: #5b6b67; --line: #d3dbd8;
+  --accent: #0f7a6a; --warn: #b7791f; --hot: #c2410c; --grid: #e3e9e7;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, monospace;
+  --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0f1413; --panel: #161d1b; --fg: #e4ece9; --muted: #8fa19c; --line: #26312e;
+    --accent: #3cc3ab; --warn: #e0a84a; --hot: #f07a4a; --grid: #1f2826; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--sans);
+  padding: 20px max(16px, env(safe-area-inset-right)) 32px max(16px, env(safe-area-inset-left)); }
+main { max-width: 980px; margin: 0 auto; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 16px; }
+h1 { font-size: 1.15rem; font-weight: 600; margin: 0; letter-spacing: .01em; }
+.status { font: 500 .8rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.status b { color: var(--accent); font-weight: 600; }
+.status.err b { color: var(--hot); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+.readout { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 18px; align-items: center; }
+@media (max-width: 640px) { .readout { grid-template-columns: 1fr; } }
+.big { display: flex; align-items: baseline; gap: 10px; }
+.big .val { font: 600 clamp(4rem, 14vw, 7.5rem)/1 var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.03em; }
+.big .unit { font: 500 1.2rem var(--mono); color: var(--muted); }
+.sub { color: var(--muted); font-size: .85rem; margin-top: 6px; }
+.chip { display: inline-block; font: 600 .72rem var(--mono); letter-spacing: .06em; text-transform: uppercase;
+  padding: 3px 8px; border-radius: 999px; border: 1px solid currentColor; }
+.chip.ok { color: var(--accent); } .chip.over { color: var(--warn); } .chip.idle { color: var(--muted); }
+.stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px; }
+.stat .k { font: 500 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.stat .v { font: 600 1.6rem var(--mono); font-variant-numeric: tabular-nums; }
+.chartwrap { position: relative; }
+canvas { width: 100%; height: 260px; display: block; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font: .78rem var(--mono); color: var(--muted); margin-top: 8px; }
+.sw { display: inline-block; width: 14px; height: 3px; vertical-align: middle; margin-right: 6px; }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+label { display: grid; gap: 4px; font: 500 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+select, input, button { font: 500 .95rem var(--sans); color: var(--fg); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 8px; padding: 8px 10px; min-height: 40px; }
+select { max-width: 100%; min-width: 0; }
+input[type=number] { width: 7.5rem; font-family: var(--mono); }
+button { cursor: pointer; background: var(--panel); }
+button.primary { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.note { font-size: .85rem; color: var(--muted); max-width: 70ch; }
+.note strong { color: var(--fg); }
+details summary { cursor: pointer; font-weight: 600; }
+.recorder { display: grid; gap: 14px; }
+.rec-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+h2 { font-size: 1rem; font-weight: 600; margin: 0; }
+.recstate { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px 18px; margin: 0; }
+.recstate dt { font: 500 .72rem var(--mono); color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+.recstate dd { margin: 0; font: 600 1rem var(--mono); font-variant-numeric: tabular-nums; }
+.recstate dd.rec { color: var(--hot); } .recstate dd.armed { color: var(--warn); }
+input[type=datetime-local] { font-family: var(--mono); }
+button.danger { color: var(--hot); border-color: currentColor; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+#lmsg { margin: 0; min-height: 1.5em; }
+.views { margin-left: auto; display: inline-flex; gap: 4px; }
+.vbtn { min-height: 28px; padding: 2px 10px; font: 500 .78rem var(--mono); }
+.vbtn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.head-r { display: flex; align-items: center; gap: 12px; }
+.langpick select { min-height: 32px; padding: 4px 8px; font-size: .85rem; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 data-i18n="title">NSRT meter</h1>
+    <div class="head-r">
+      <div class="status" id="status"></div>
+      <label class="langpick"><span class="sr" data-i18n="language">Language</span>
+        <select id="lang"><option value="en">English</option><option value="fr">Français</option></select>
+      </label>
+    </div>
+  </header>
+
+  <section class="panel readout" aria-live="polite">
+    <div>
+      <div class="big"><span class="val" id="fast">--.-</span><span class="unit" id="unit">dB(A)</span></div>
+      <div class="sub"><span data-i18n="fastLevel">Fast (125 ms) level</span> &middot; <span class="chip idle" id="chip">idle</span></div>
+      <div class="sub" id="meterinfo"></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><div class="k">Leq 1 s</div><div class="v" id="leq1">--.-</div></div>
+      <div class="stat"><div class="k" data-i18n="leqAll">Leq since start</div><div class="v" id="leqAll">--.-</div></div>
+      <div class="stat"><div class="k" data-i18n="maxFast">Max (fast)</div><div class="v" id="lmax">--.-</div></div>
+      <div class="stat"><div class="k" data-i18n="minFast">Min (fast)</div><div class="v" id="lmin">--.-</div></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="chartwrap"><canvas id="chart" data-i18n-aria="chartAria" aria-label="Sound level chart"></canvas></div>
+    <div class="legend">
+      <span><span class="sw" style="background:var(--accent)"></span><span id="lg1">Level, every reading (8/s)</span></span>
+      <span id="lg2wrap" hidden><span class="sw" style="background:var(--muted)"></span><span data-i18n="maxPerSec">Max per second</span></span>
+      <span><span class="sw" style="background:var(--warn)"></span><span id="lgref">35 dB(A) reference</span></span>
+      <span class="views" role="group" data-i18n-aria="chartLength" aria-label="Chart length"><button class="vbtn on" id="v60" aria-pressed="true">1 min</button><button class="vbtn" id="v300" aria-pressed="false">5 min</button></span>
+    </div>
+  </section>
+
+  <section class="panel controls">
+    <button class="primary" id="connect" data-i18n="connectMeter">Connect meter (USB)</button>
+    <label for="wsel"><span data-i18n="weighting">Weighting</span>
+      <select id="wsel" disabled><option value="1">dB(A)</option><option value="0">dB(C)</option><option value="2">dB(Z)</option></select>
+    </label>
+    <button id="wapply" disabled data-i18n="applyWeighting">Apply weighting</button>
+    <button id="reset" data-i18n="resetStats">Reset stats</button>
+  </section>
+
+  <section class="panel note">
+    <details>
+      <summary data-i18n="help">Help</summary>
+      <p data-i18n-html="help1"><strong>See the current level:</strong> plug in the meter, click <strong>Connect meter</strong> and pick it from the list Chrome shows.</p>
+      <p data-i18n-html="help2"><strong>Good to know:</strong> this works in Chrome or Edge on a computer or Chromebook. Switching the weighting (A/C/Z) is saved in the meter. Nothing on this page is stored or sent anywhere.</p>
+    </details>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+
+  // @i18n-begin  Strings for every visible text. Add a language by adding a block with the same keys.
+  const STR = {
+    en: {
+      title: 'NSRT meter', language: 'Language', statusPrefix: 'Status: ',
+      notStarted: 'not started', fastLevel: 'Fast (125 ms) level', idle: 'idle', above35: 'above 35', atOrBelow35: 'at or below 35',
+      leqAll: 'Leq since start', maxFast: 'Max (fast)', minFast: 'Min (fast)', chartAria: 'Sound level chart',
+      lgFine: 'Level, every reading (8/s)', lgLeq: 'Leq per second', maxPerSec: 'Max per second', reference: '35 dB({w}) reference',
+      chartLength: 'Chart length', now: 'now',
+      connectMeter: 'Connect meter (USB)', reconnectMeter: 'Reconnect meter', weighting: 'Weighting',
+      applyWeighting: 'Apply weighting', resetStats: 'Reset stats',
+      logsEvery: 'logs every {s} s', insideMeter: '{t} °C inside the meter ({time})',
+      noSerial: 'this browser has no Web Serial (use Chrome on a computer or Chromebook)', noMeterChosen: 'no meter chosen',
+      live: 'live: meter over USB', liveNow: 'live: meter over USB, now dB({w})', stoppedAnswering: 'meter stopped answering (unplugged?)',
+      confirmWeighting: 'Switch the meter to dB({w})?\n\nThis is saved in the meter and is also the weighting of any armed or running recording. Only do it when no recording is scheduled.',
+      weightingFailed: 'weighting change failed: {e}', error: 'error: {e}', meterUnplugged: 'meter unplugged',
+      help: 'Help',
+      help1: '<strong>See the current level:</strong> plug in the meter, click <strong>Connect meter</strong> and pick it from the list Chrome shows.',
+      help2: '<strong>Good to know:</strong> this works in Chrome or Edge on a computer or Chromebook (it uses Web Serial). Switching the weighting (A/C/Z) is saved in the meter. Nothing on this page is stored or sent anywhere.',
+      help3: '',
+      help4: ''
+    },
+    fr: {
+      title: 'Sonomètre NSRT', language: 'Langue', statusPrefix: 'État : ',
+      notStarted: 'non démarré', fastLevel: 'Niveau rapide (125 ms)', idle: 'inactif', above35: 'au-dessus de 35', atOrBelow35: '35 ou moins',
+      leqAll: 'Leq depuis le début', maxFast: 'Max (rapide)', minFast: 'Min (rapide)', chartAria: 'Graphique du niveau sonore',
+      lgFine: 'Niveau, chaque lecture (8/s)', lgLeq: 'Leq par seconde', maxPerSec: 'Max par seconde', reference: 'Référence 35 dB({w})',
+      chartLength: 'Durée du graphique', now: 'maintenant',
+      connectMeter: 'Connecter le sonomètre (USB)', reconnectMeter: 'Reconnecter le sonomètre', weighting: 'Pondération',
+      applyWeighting: 'Appliquer la pondération', resetStats: 'Réinitialiser les stats',
+      logsEvery: 'enregistre toutes les {s} s', insideMeter: '{t} °C dans le sonomètre ({time})',
+      noSerial: 'ce navigateur n’a pas Web Serial (utilisez Chrome sur un ordinateur ou un Chromebook)', noMeterChosen: 'aucun sonomètre choisi',
+      live: 'en direct\u00a0: sonomètre par USB', liveNow: 'en direct\u00a0: sonomètre par USB, maintenant en dB({w})', stoppedAnswering: 'le sonomètre ne répond plus (débranché?)',
+      confirmWeighting: 'Passer le sonomètre en dB({w})?\n\nCe réglage est enregistré dans le sonomètre et s’applique aussi à tout enregistrement armé ou en cours. Ne le faites que si aucun enregistrement n’est prévu.',
+      weightingFailed: 'échec du changement de pondération\u00a0: {e}', error: 'erreur\u00a0: {e}', meterUnplugged: 'sonomètre débranché',
+      help: 'Aide',
+      help1: '<strong>Voir le niveau actuel\u00a0:</strong> branchez le sonomètre, cliquez sur <strong>Connecter le sonomètre</strong> et choisissez-le dans la liste que Chrome affiche.',
+      help2: '<strong>Bon à savoir :</strong> fonctionne dans Chrome ou Edge sur un ordinateur ou un Chromebook (utilise Web Serial). Le changement de pondération (A/C/Z) est enregistré dans le sonomètre. Rien sur cette page n’est stocké ni envoyé ailleurs.',
+      help3: '',
+      help4: ''
+    }
+  };
+  const pickLang = () => {
+    let saved = null; try { saved = localStorage.getItem('nsrt.lang'); } catch {}
+    if (saved && STR[saved]) return saved;
+    const prefs = (typeof navigator !== 'undefined' && (navigator.languages || [navigator.language])) || [];
+    return prefs.map(l => String(l || '').slice(0, 2).toLowerCase()).find(l => STR[l]) || 'en';
+  };
+  let LANG = pickLang();
+  const LOC = () => LANG === 'fr' ? 'fr-CA' : 'en';
+  const t = (k, v = {}) => (STR[LANG][k] ?? STR.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
+  const num = (v, d = 1) => new Intl.NumberFormat(LOC(), { minimumFractionDigits: d, maximumFractionDigits: d }).format(v);
+  // @i18n-end
+  const P0 = 20e-6;
+
+  const db = ms => ms > 0 ? 10 * Math.log10(ms / (P0 * P0)) : -Infinity;
+  const fmt = v => Number.isFinite(v) ? num(v) : '--.-';
+  let lastStatus = ['notStarted', {}, false];
+  const setStatus = (k, v = {}, err = false) => {
+    lastStatus = [k, v, err];
+    $('status').className = 'status' + (err ? ' err' : ''); $('status').textContent = t('statusPrefix');
+    const b = document.createElement('b'); b.textContent = t(k, v); $('status').append(b);
+  };
+
+  let wakeLock;
+  let fastMs = 0, secSum = 0, secN = 0, allSum = 0, allN = 0, lmax = -Infinity, lmin = Infinity, secMax = -Infinity;
+  const hist = []; // {t, leq, max}
+  const HIST_S = 300;
+  const fine = []; // every reading {t, v}, last 60 s, for the 1-minute view
+  let view = 60;   // chart length in seconds: 60 (every reading) or 300 (per-second Leq + max)
+
+  function resetStats() { allSum = 0; allN = 0; secSum = 0; secN = 0; secMax = -Infinity; fastMs = 0; lmax = -Infinity; lmin = Infinity; hist.length = 0; fine.length = 0; draw(); }
+  $('reset').addEventListener('click', resetStats);
+
+  function tick() {
+    const f = db(fastMs);
+    $('fast').textContent = fmt(f);
+    $('lmax').textContent = fmt(lmax); $('lmin').textContent = fmt(lmin);
+    $('leqAll').textContent = allN ? fmt(db(allSum / allN)) : '--.-';
+    const chip = $('chip');
+    if (!Number.isFinite(f)) { chip.className = 'chip idle'; chip.textContent = t('idle'); }
+    else if (f > 35) { chip.className = 'chip over'; chip.textContent = t('above35'); }
+    else { chip.className = 'chip ok'; chip.textContent = t('atOrBelow35'); }
+    requestAnimationFrame(tick);
+  }
+
+  function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+  function draw() {
+    const c = $('chart'), dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    c.width = w * dpr; c.height = h * dpr;
+    const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
+    const padL = 38, padB = 22, padT = 8, padR = 8, pw = w - padL - padR, ph = h - padT - padB;
+    let lo = 20, hi = 70;
+    const now = Date.now(), span = view * 1000;
+    const pts = view === 60 ? fine : hist;
+    for (const p of pts) {
+      if (p.t < now - span) continue;
+      const top = view === 60 ? p.v : p.max, bot = view === 60 ? p.v : p.leq;
+      if (Number.isFinite(top)) hi = Math.max(hi, Math.ceil(top / 10) * 10); if (Number.isFinite(bot)) lo = Math.min(lo, Math.floor(bot / 10) * 10);
+    }
+    const y = v => padT + ph * (1 - (v - lo) / (hi - lo));
+    const x = t => padL + pw * (1 - (now - t) / span); // time axis: gaps show as gaps
+    g.font = '11px ' + css('--mono'); g.fillStyle = css('--muted'); g.strokeStyle = css('--grid'); g.lineWidth = 1;
+    for (let v = lo; v <= hi; v += 10) { g.beginPath(); g.moveTo(padL, y(v)); g.lineTo(w - padR, y(v)); g.stroke(); g.fillText(String(v), 6, y(v) + 4); }
+    g.fillText(view === 60 ? '-1 min' : '-5 min', padL, h - 6); g.textAlign = 'right'; g.fillText(t('now'), w - padR, h - 6); g.textAlign = 'left';
+    if (35 >= lo && 35 <= hi) { g.strokeStyle = css('--warn'); g.setLineDash([5, 4]); g.beginPath(); g.moveTo(padL, y(35)); g.lineTo(w - padR, y(35)); g.stroke(); g.setLineDash([]); }
+    const line = (arr, key, color, width, gap) => {
+      g.strokeStyle = color; g.lineWidth = width; g.lineJoin = 'round'; g.beginPath(); let on = false, prevT = 0;
+      arr.forEach(p => {
+        const v = p[key]; if (!Number.isFinite(v) || p.t - prevT > gap) on = false; prevT = p.t;
+        if (!Number.isFinite(v) || p.t < now - span) return;
+        const X = x(p.t), Y = y(Math.max(lo, Math.min(hi, v))); on ? g.lineTo(X, Y) : g.moveTo(X, Y); on = true;
+      });
+      g.stroke();
+    };
+    if (view === 60) line(fine, 'v', css('--accent'), 1.5, 1000);
+    else { line(hist, 'max', css('--muted'), 1, 2500); line(hist, 'leq', css('--accent'), 2, 2500); }
+  }
+
+  // ---------------- Meter over USB serial (Web Serial), vendor "Com Protocol V2" ----------------
+  // 12-byte little-endian command packet: cmd U32 (bit 31 = read), address U32, count U32.
+  // Reads answer with `count` bytes; writes answer with a single 0x06 ack.
+  // Verified on an NSRT_mk4_Audio, firmware 2.0 (2026-11-26). Read_LEQ is not answered on that model,
+  // so Leq is computed here from the 125 ms running level.
+  const WNAMES = { 0: 'C', 1: 'A', 2: 'Z' };
+  let sport = null, sreader = null, rx = new Uint8Array(0), polling = false, chain = Promise.resolve();
+  const sleep = ms => new Promise(r => setTimeout(r, ms));
+  let unitW = 'A';
+  function setUnit(w) {
+    $('unit').textContent = 'dB(' + w + ')';
+    unitW = w; $('lgref').textContent = t('reference', { w });
+  }
+  async function rxLoop() {
+    while (sport && sport.readable) {
+      sreader = sport.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await sreader.read(); if (done) break;
+          const nb = new Uint8Array(rx.length + value.length); nb.set(rx); nb.set(value, rx.length); rx = nb;
+          if (rxWake) { const w = rxWake; rxWake = null; w(); }
+        }
+      } catch { break; } finally { try { sreader.releaseLock(); } catch {} }
+    }
+  }
+  // Wait for the reply by being woken when bytes arrive (no polling timer: Chrome slows timers
+  // to once a second in background tabs, which used to stall the readings).
+  let rxWake = null;
+  async function readN(n, ms = 1500) {
+    const t0 = performance.now();
+    while (rx.length < n) {
+      const left = ms - (performance.now() - t0);
+      if (left <= 0) throw new Error('meter did not answer');
+      await new Promise(res => { rxWake = res; setTimeout(res, left); });
+    }
+    const out = rx.slice(0, n); rx = rx.slice(n); return out;
+  }
+  function xfer(cmd, count, data) {
+    const job = chain.then(async () => {
+      rx = new Uint8Array(0);
+      const pkt = new Uint8Array(12 + (data ? data.length : 0)); const dv = new DataView(pkt.buffer);
+      dv.setUint32(0, cmd >>> 0, true); dv.setUint32(4, 0, true); dv.setUint32(8, count, true);
+      if (data) pkt.set(data, 12);
+      const w = sport.writable.getWriter(); try { await w.write(pkt); } finally { w.releaseLock(); }
+      return readN(data ? 1 : count);
+    });
+    chain = job.catch(() => {}); return job;
+  }
+  const rStr = async c => new TextDecoder().decode((await xfer(c, 32)).filter(b => b !== 0));
+  const rF32 = async c => new DataView((await xfer(c, 4)).buffer).getFloat32(0, true);
+  const rU16 = async c => new DataView((await xfer(c, 2)).buffer).getUint16(0, true);
+  const rWeight = async () => WNAMES[(await xfer(0x80000020, 1))[0]] || '?';
+
+  async function serialStop() {
+    polling = false;
+    if (sport) { try { await chain; } catch {} try { await sreader?.cancel(); } catch {} try { await sport.close(); } catch {} sport = null; }
+    $('wsel').disabled = $('wapply').disabled = true;
+  }
+  async function showInfo() {
+    const [model, w, fs, tint, temp] = [await rStr(0x80000031), await rWeight(), await rU16(0x80000021), await rU16(0x80000023), await rF32(0x80000012)];
+    setUnit(w); $('wsel').value = String({ C: 0, A: 1, Z: 2 }[w]);
+    info = { model, w, fs, tint };
+    showTemp(temp);
+    return w;
+  }
+  let info = null, lastTemp = null, tempAt = 0;
+  function showTemp(tc) {
+    tempAt = performance.now(); lastTemp = [tc, new Date()]; renderInfo();
+  }
+  function renderInfo() {
+    if (!info || !lastTemp) return;
+    const time = lastTemp[1].toLocaleTimeString(LOC(), { hour: '2-digit', minute: '2-digit' });
+    $('meterinfo').textContent = `${info.model} · dB(${info.w}) · ${num(info.fs / 1000, 0)} kHz · ${t('logsEvery', { s: num(info.tint * 0.125, 2) })} · `
+      + t('insideMeter', { t: num(lastTemp[0]), time });
+  }
+  async function connectMeter() {
+    if (!navigator.serial) { setStatus('noSerial', {}, true); return; }
+    await serialStop();
+    try { sport = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x0A59 }] }); }
+    catch { setStatus('noMeterChosen', {}, true); return; }
+    await sport.open({ baudRate: 115200 }); rx = new Uint8Array(0); rxLoop();
+    resetStats();
+    await showInfo();
+    setStatus('live');
+    $('wsel').disabled = $('wapply').disabled = false; setKey($('connect'), 'reconnectMeter');
+    try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {}
+    polling = true; poll();
+  }
+  async function poll() {
+    let fails = 0; const P2 = P0 * P0; let next = performance.now(), curSec = 0;
+    while (polling && sport) {
+      next += 125;
+      if (performance.now() - next > 250) next = performance.now(); // fell behind: skip ahead, never burst to catch up
+      try {
+        const L = await rF32(0x80000010); fails = 0;
+        const ms = P2 * Math.pow(10, L / 10), sec = Math.floor(Date.now() / 1000);
+        // One chart point per wall-clock second, from however many readings arrived in it.
+        if (sec !== curSec && secN) {
+          const leq = db(secSum / secN); hist.push({ t: curSec * 1000, leq, max: secMax });
+          while (hist.length && hist[0].t < Date.now() - HIST_S * 1000) hist.shift();
+          $('leq1').textContent = fmt(leq); secSum = 0; secN = 0; secMax = -Infinity;
+          if (performance.now() - tempAt >= 60e3) showTemp(await rF32(0x80000012));
+        }
+        curSec = sec;
+        fastMs = ms; lmax = Math.max(lmax, L); lmin = Math.min(lmin, L); secMax = Math.max(secMax, L);
+        secSum += ms; secN += 1; allSum += ms; allN += 1;
+        fine.push({ t: Date.now(), v: L }); while (fine.length && fine[0].t < Date.now() - 60e3) fine.shift();
+        if (view === 60) draw();
+      } catch (e) {
+        if (++fails >= 8) { setStatus('stoppedAnswering', {}, true); await serialStop(); return; }
+      }
+      await sleep(Math.max(0, next - performance.now()));
+    }
+  }
+  async function applyWeighting() {
+    const code = parseInt($('wsel').value, 10), name = WNAMES[code];
+    if (!confirm(t('confirmWeighting', { w: name }))) return;
+    try {
+      const ack = await xfer(0x00000020, 1, new Uint8Array([code]));
+      if (ack[0] !== 0x06) throw new Error('no ack');
+      await sleep(1500); resetStats(); await showInfo(); setStatus('liveNow', { w: name });
+    } catch (e) { setStatus('weightingFailed', { e: e.message }, true); }
+  }
+  $('connect').addEventListener('click', () => connectMeter().catch(e => setStatus('error', { e: e && e.message || e }, true)));
+  $('wapply').addEventListener('click', applyWeighting);
+  navigator.serial?.addEventListener?.('disconnect', e => { if (e.target === sport) { setStatus('meterUnplugged', {}, true); serialStop(); } });
+  document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible' && sport) { try { wakeLock = await navigator.wakeLock?.request('screen'); } catch {} } });
+  window.addEventListener('resize', draw);
+  setInterval(() => { if (view !== 60 || !polling) draw(); }, 1000); // steady scroll; the 1-min view redraws on each reading
+  function setView(v) {
+    view = v;
+    for (const [id, on] of [['v60', v === 60], ['v300', v === 300]]) { $(id).classList.toggle('on', on); $(id).setAttribute('aria-pressed', on); }
+    $('lg1').textContent = t(v === 60 ? 'lgFine' : 'lgLeq');
+    $('lg2wrap').hidden = v === 60; draw();
+  }
+  $('v60').addEventListener('click', () => setView(60));
+  $('v300').addEventListener('click', () => setView(300));
+  function applyLang(lang) {
+    LANG = STR[lang] ? lang : 'en';
+    try { localStorage.setItem('nsrt.lang', LANG); } catch {}
+    document.documentElement.lang = LANG === 'fr' ? 'fr-CA' : 'en';
+    $('lang').value = LANG;
+    document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
+    document.querySelectorAll('[data-i18n-html]').forEach(el => { el.innerHTML = t(el.dataset.i18nHtml); });   // our own strings only
+    document.querySelectorAll('[data-i18n-aria]').forEach(el => { el.setAttribute('aria-label', t(el.dataset.i18nAria)); });
+    setStatus(...lastStatus); setUnit(unitW); setView(view); renderInfo();
+  }
+  $('lang').addEventListener('change', () => applyLang($('lang').value));
+  applyLang(LANG);
+  draw(); tick();
+})();
+</script>
+</body>
+</html>
